@@ -9,6 +9,12 @@ import android.os.Looper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.Network
+import android.content.ClipData
+import android.content.ClipboardManager
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import java.net.ConnectException
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -335,24 +341,32 @@ class MainActivity : Activity() {
             if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
         val path = field("Percorso RTSP", saved("urmet_test_path").ifBlank {
-            saved("urmet_1_stream").ifBlank { "/live/0/SUB" }
+            saved("urmet_1_stream").ifBlank { "/ip01/1" }
+        })
+        fields.addView(Button(this).apply {
+            text = "Diagnosi collegamento (senza password)"
+            setOnClickListener {
+                val address = host.text.toString().trim()
+                if (!privateIpv4(address)) host.error = "Inserisci un IPv4 della rete privata"
+                else showLocalDiagnostics(address)
+            }
         })
         fields.addView(host)
         fields.addView(port)
         fields.addView(user)
         fields.addView(password)
         fields.addView(TextView(this).apply {
-            text = "Percorso del video (ipotesi da verificare)"
+            text = "Percorso video (modello NVR o alternativa)"
             setPadding(0, dp(8), 0, 0)
         })
         val presets = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Mantieni percorso", "Prova A — /live/0/SUB", "Prova B — /ch01/1",
-                    "Prova C — /live/0/MAIN", "Prova D — /ch01/0"))
+                listOf("Mantieni percorso", "Urmet NVR — /ip01/1", "Urmet NVR — /ip01/0",
+                    "Alternativa — /live/0/SUB", "Alternativa — /ch01/1"))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val options = listOf("", "/live/0/SUB", "/ch01/1", "/live/0/MAIN", "/ch01/0")
+                    val options = listOf("", "/ip01/1", "/ip01/0", "/live/0/SUB", "/ch01/1")
                     if (position in 1..4) path.setText(options[position])
                 }
             }
@@ -398,6 +412,98 @@ class MainActivity : Activity() {
             val uri = Uri.parse("rtsp://" + address + ":" + portNumber + stream)
             dialog.dismiss()
             showUrmetLive(uri, username, secret)
+        }
+    }
+
+
+    // Read-only checks of the recorder selected by the user. No credentials, port forwarding
+    // or discovery of other devices. Bind the connections to the current Wi-Fi network.
+    private fun showLocalDiagnostics(host: String) {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork
+        if (network == null || cm.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+            Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+            return
+        }
+        val report = TextView(this).apply {
+            text = "Controllo in corso…\nAttendi qualche secondo."
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            textIsSelectable = true
+        }
+        val d = AlertDialog.Builder(this).setTitle("Diagnosi URMET 1")
+            .setView(ScrollView(this).apply { addView(report) })
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton("Copia risultato", null).create()
+        d.show()
+        val copy = d.getButton(AlertDialog.BUTTON_POSITIVE)
+        copy.isEnabled = false
+        copy.setOnClickListener {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Diagnosi Urmet", report.text))
+            Toast.makeText(this, "Risultato copiato", Toast.LENGTH_SHORT).show()
+        }
+        Thread {
+            val lines = mutableListOf("Wi-Fi: collegato", "NVR: " + host)
+            lines.add("80 HTTP: " + probeLocal(network, host, 80, false))
+            lines.add("80 RTSP: " + probeLocal(network, host, 80, true))
+            lines.add("554 RTSP: " + probeLocal(network, host, 554, true))
+            lines.add("9000 client: " + probeLocal(network, host, 9000, null))
+            lines.add("Nessuna password trasmessa. Il registratore non è stato modificato.")
+            runOnUiThread {
+                if (d.isShowing && !isFinishing && !isDestroyed) {
+                    report.text = lines.joinToString("\n\n")
+                    copy.isEnabled = true
+                }
+            }
+        }.start()
+    }
+
+    private fun probeLocal(network: Network, host: String, port: Int, rtsp: Boolean?): String {
+        var connected = false
+        try {
+            network.socketFactory.createSocket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), 1800)
+                connected = true
+                if (rtsp == null) return "TCP aperta"
+                socket.soTimeout = 1800
+                val request = if (rtsp) {
+                    "DESCRIBE rtsp://" + host + ":" + port +
+                        "/ip01/1 RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: AlbySecurity\r\n\r\n"
+                } else {
+                    "GET / HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
+                }
+                socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val status = StringBuilder()
+                val input = socket.getInputStream()
+                repeat(160) {
+                    val b = input.read()
+                    if (b == -1 || b == 10) return parseDiagnosticStatus(status.toString())
+                    if (b != 13) status.append(b.toChar())
+                }
+                return parseDiagnosticStatus(status.toString())
+            }
+        } catch (_: SocketTimeoutException) {
+            return if (connected) "TCP aperta, nessuna risposta al protocollo" else "nessuna risposta (timeout)"
+        } catch (_: ConnectException) {
+            return "connessione rifiutata"
+        } catch (_: Exception) {
+            return if (connected) "TCP aperta, connessione interrotta" else "non raggiungibile"
+        }
+    }
+
+    private fun parseDiagnosticStatus(raw: String): String {
+        val match = Regex("^(RTSP|HTTP)/[0-9.]+ ([0-9]{3})").find(raw)
+        if (match == null) return if (raw.isEmpty()) "TCP aperta, connessione chiusa" else "TCP aperta, risposta non riconosciuta"
+        val protocol = match.groupValues[1]
+        val code = match.groupValues[2]
+        return protocol + " " + code + when (code) {
+            "200" -> " — servizio risponde"
+            "401" -> " — autenticazione richiesta"
+            "403" -> " — accesso negato"
+            "404" -> " — percorso non trovato"
+            else -> ""
         }
     }
 
