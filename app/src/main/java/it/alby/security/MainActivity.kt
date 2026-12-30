@@ -9,10 +9,13 @@ import android.os.Looper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import org.videolan.libvlc.LibVLC
-import org.videolan.libvlc.Media
-import org.videolan.libvlc.MediaPlayer
-import org.videolan.libvlc.util.VLCVideoLayout
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.ui.PlayerView
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -398,6 +401,7 @@ class MainActivity : Activity() {
         }
     }
 
+    @androidx.media3.common.util.UnstableApi
     private fun showUrmetLive(uri: Uri, username: String, password: String) {
         liveDialog?.dismiss()
         val dialog = Dialog(this)
@@ -412,7 +416,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(12))
         }
-        val videoLayout = VLCVideoLayout(this)
+        val videoLayout = PlayerView(this).apply {
+            useController = false
+            setBackgroundColor(Color.BLACK)
+        }
         box.addView(status)
         box.addView(videoLayout, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(235)))
@@ -423,24 +430,16 @@ class MainActivity : Activity() {
         dialog.setContentView(box)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val handler = Handler(Looper.getMainLooper())
-        var engine: LibVLC? = null
-        var player: MediaPlayer? = null
+        var player: ExoPlayer? = null
         var active = true
         var outputReady = false
 
         fun releasePlayback() {
             handler.removeCallbacksAndMessages(null)
             val oldPlayer = player
-            val oldEngine = engine
             player = null
-            engine = null
-            if (oldPlayer != null) {
-                runCatching { oldPlayer.setEventListener(null) }
-                runCatching { oldPlayer.stop() }
-                runCatching { oldPlayer.detachViews() }
-                runCatching { oldPlayer.release() }
-            }
-            if (oldEngine != null) runCatching { oldEngine.release() }
+            videoLayout.player = null
+            if (oldPlayer != null) runCatching { oldPlayer.release() }
         }
         fun fail(message: String) {
             if (!active) return
@@ -457,42 +456,46 @@ class MainActivity : Activity() {
         dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         try {
-            val vlc = LibVLC(this, arrayListOf("--rtsp-tcp", "--network-caching=900", "--quiet", "--no-audio"))
-            engine = vlc
-            val p = MediaPlayer(vlc)
+            val p = ExoPlayer.Builder(this).build()
             player = p
-            p.attachViews(videoLayout, null, false, false)
-            p.setEventListener { event ->
-                val type = event.type
-                val count = if (type == MediaPlayer.Event.Vout) event.voutCount else 0
-                handler.post {
-                    if (!active || player !== p) return@post
-                    when (type) {
-                        MediaPlayer.Event.Playing -> if (!outputReady) status.text = "URMET 1 — Attendo immagini…"
-                        MediaPlayer.Event.Vout -> if (count > 0) {
-                            outputReady = true
-                            status.text = "URMET 1 — Video collegato"
-                        }
-                        MediaPlayer.Event.EncounteredError -> fail("Collegamento non riuscito. Verifica utente, password, porta e percorso.")
-                        MediaPlayer.Event.EndReached -> fail("Flusso interrotto. Chiudi e riprova.")
+            videoLayout.player = p
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            p.addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    if (active && player === p) {
+                        outputReady = true
+                        status.text = "URMET 1 — Video collegato"
                     }
                 }
-            }
-            val media = Media(vlc, uri)
-            try {
-                media.addOption(":rtsp-user=" + username)
-                media.addOption(":rtsp-pwd=" + password)
-                media.setHWDecoderEnabled(true, false)
-                p.media = media
-            } finally { media.release() }
-            p.play()
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (!active || player !== p) return
+                    when (playbackState) {
+                        Player.STATE_READY -> if (!outputReady) status.text = "URMET 1 — Attendo immagini…"
+                        Player.STATE_ENDED -> fail("Flusso interrotto. Chiudi e riprova.")
+                    }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    if (!active || player !== p) return
+                    fail("Collegamento non riuscito (codice " + error.errorCode +
+                        "). Verifica utente, password, porta e percorso.")
+                }
+            })
+            // RTSP authentication is passed in memory only, escaped and never saved or displayed.
+            val safeUri = uri.buildUpon().encodedAuthority(Uri.encode(username) + ":" +
+                Uri.encode(password) + "@" + uri.encodedAuthority).build()
+            val source = RtspMediaSource.Factory()
+                .setForceUseRtpTcp(true)
+                .setTimeoutMs(10000L)
+                .createMediaSource(MediaItem.fromUri(safeUri))
+            p.setMediaSource(source)
+            p.prepare()
+            p.playWhenReady = true
             handler.postDelayed({
                 if (!outputReady && player === p) fail("Nessuna immagine ricevuta. Chiudi e prova un'altra porta o percorso.")
-            }, 18000L)
+            }, 20000L)
         } catch (_: Exception) {
             fail("Impossibile avviare il lettore video.")
-        } catch (_: LinkageError) {
-            fail("Lettore video non compatibile con questo telefono.")
         }
     }
 

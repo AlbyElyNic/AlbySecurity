@@ -11,8 +11,8 @@ android {
         applicationId = "it.alby.security"
         minSdk = 23
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.9.5"
+        versionCode = 15
+        versionName = "0.9.6"
     }
 
     signingConfigs {
@@ -41,5 +41,7 @@ android {
 }
 
 dependencies {
-    implementation("org.videolan.android:libvlc-all:3.7.0")
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
 }
