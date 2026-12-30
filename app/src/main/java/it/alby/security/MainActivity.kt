@@ -72,21 +72,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(18))
         })
 
-        val status = TextView(this).apply {
-            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}\\nParametri salvati sul dispositivo"
-            textSize = 13f
-            setTextColor(accent)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundColor(panel)
-        }
-        root.addView(status)
-
-        val systemSettings = Button(this).apply {
-            text = "CONFIGURA SISTEMA"
-            setOnClickListener { showSystemSettings() }
-        }
-        root.addView(systemSettings)
-
         root.addView(sectionTitle("TELECAMERE URMET"))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
@@ -175,8 +160,9 @@ class MainActivity : Activity() {
         }
 
         menuItem("⌂  Panoramica") { showDashboard() }
-        menuItem("⚙  Registratore Urmet") { showSystemSettings() }
-        menuItem("◉  Telecamere Urmet") { showCameraMenu(false) }
+        menuItem("⚙  Parametri") { showSystemSettings() }
+        menuItem("▣  Urmet") { showCameraMenu(false) }
+        menuItem("⚙  Configura sistema") { showSystemSettings() }
         menuItem("◉  Telecamere Noorio") { showCameraMenu(true) }
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
