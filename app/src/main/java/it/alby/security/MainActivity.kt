@@ -135,7 +135,10 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE NOORIO"))
         val noorio = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..3) {
-            val tile = cameraTile("NOORIO $i", "B200-SE")
+            val tile = cameraTile("NOORIO $i", "Portale video")
+            tile.isFocusable = true
+            tile.contentDescription = "NOORIO $i, apri portale video e scegli la telecamera"
+            tile.setOnClickListener { openNoorioPortal() }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(112)
@@ -209,11 +212,11 @@ class MainActivity : Activity() {
             controlTailscale(!urmetVpnActive())
         }
         menuItem("⚙  Diagnosi Urmet") { showLocalDiagnostics(configHost()) }
-        menuItem("◉  Telecamere Noorio") { showCameraMenu(true) }
+        menuItem("◉  Telecamere Noorio") { openNoorioPortal() }
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet: 4 canali, Wi-Fi o VPN privata configurata. La connessione VPN richiede un ponte a casa. Le telecamere Noorio sono ancora da integrare.")
+                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet: 4 canali, Wi-Fi o VPN privata configurata. La connessione VPN richiede un ponte a casa. Noorio: portale ufficiale integrato nella schermata interna; seleziona la telecamera nel portale.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -229,6 +232,10 @@ class MainActivity : Activity() {
         dialog.show()
         dialog.window?.setLayout(dp(245), WindowManager.LayoutParams.MATCH_PARENT)
         dialog.window?.setGravity(Gravity.END)
+    }
+
+    private fun openNoorioPortal() {
+        startActivity(Intent(this, NoorioActivity::class.java))
     }
 
     private fun showCameraMenu(isNoorio: Boolean) {
