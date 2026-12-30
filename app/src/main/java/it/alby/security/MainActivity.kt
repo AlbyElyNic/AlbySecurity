@@ -12,6 +12,7 @@ import android.net.Uri
 import android.net.Network
 import android.content.ClipData
 import android.content.ClipboardManager
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.net.ConnectException
@@ -208,7 +209,7 @@ class MainActivity : Activity() {
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet in Wi-Fi: 4 canali. Le telecamere Noorio e l'accesso remoto sono ancora da integrare.")
+                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet: 4 canali, Wi-Fi o VPN privata configurata. La connessione VPN richiede un ponte a casa. Le telecamere Noorio sono ancora da integrare.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -436,11 +437,11 @@ class MainActivity : Activity() {
 
     private class UrmetCredentials(val host: String, val port: Int, val user: String, val password: String)
     private fun configuredNvr(): UrmetCredentials? {
-        if (!onWifi()) {
-            Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+        val address = configHost()
+        if (nvrNetwork(address) == null) {
+            Toast.makeText(this, "Collegati al Wi-Fi di casa o alla VPN privata", Toast.LENGTH_LONG).show()
             return null
         }
-        val address = configHost()
         val port = configPort()
         val user = configUser()
         val pass = sessionPassword ?: storedNvrPassword()
@@ -460,8 +461,8 @@ class MainActivity : Activity() {
         showUrmetLive(channelUri(settings, channelAt(position), 0), settings.user, settings.password, position)
     }
 
-    // The first connection is deliberately local-only and read-only.
-    // RTSP port and path vary across recorder models/firmware; the presets are test candidates.
+    // Read-only access is limited to a private IPv4 address, via local Wi-Fi or
+    // an active VPN that explicitly routes the recorder address.
     private fun privateIpv4(host: String): Boolean {
         val parts = host.split(".")
         if (parts.size != 4) return false
@@ -472,16 +473,26 @@ class MainActivity : Activity() {
             (numbers[0] == 192 && numbers[1] == 168)
     }
 
-    private fun onWifi(): Boolean {
+    private fun nvrNetwork(host: String): Network? {
+        if (!privateIpv4(host)) return null
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        return cm.getNetworkCapabilities(cm.activeNetwork)
-            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val network = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            val address = InetAddress.getByAddress(host.split(".").map { it.toInt().toByte() }.toByteArray())
+            // A generic internet VPN or unconfigured tunnel is not sufficient.
+            // Require an explicit private subnet/host route, not a default route.
+            val routes = cm.getLinkProperties(network)?.routes ?: return null
+            val route = routes.filter { it.matches(address) }.maxByOrNull { it.destination.prefixLength }
+            return if (route != null && route.destination.prefixLength >= 8) network else null
+        }
+        return if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) network else null
     }
 
     private fun showUrmetLiveSetup() {
-        if (!onWifi()) {
+        if (nvrNetwork(configHost()) == null) {
             AlertDialog.Builder(this).setTitle("URMET 1")
-                .setMessage("Collega il telefono al Wi-Fi di casa e riprova.")
+                .setMessage("Collega il telefono al Wi-Fi di casa o alla VPN privata e riprova.")
                 .setPositiveButton("OK", null).show()
             return
         }
@@ -534,7 +545,7 @@ class MainActivity : Activity() {
         fields.addView(path)
         val dialog = AlertDialog.Builder(this)
             .setTitle("Prova video URMET 1")
-            .setMessage("Solo su Wi-Fi di casa. Usa un utente autorizzato alla visione. La password resta in memoria solo durante la prova. Il registratore non verrà modificato.")
+            .setMessage("Solo su Wi-Fi di casa o VPN privata. Usa un utente autorizzato alla visione. La password resta in memoria solo durante la prova. Il registratore non verrà modificato.")
             .setView(ScrollView(this).apply { addView(fields) })
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Avvia prova", null)
@@ -560,8 +571,8 @@ class MainActivity : Activity() {
                 if (secret.isEmpty()) password.error = "Inserisci la password"
                 return@setOnClickListener
             }
-            if (!onWifi()) {
-                Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+            if (nvrNetwork(address) == null) {
+                Toast.makeText(this, "Collegati al Wi-Fi di casa o alla VPN privata", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             store("urmet_test_port", portNumber.toString())
@@ -576,15 +587,16 @@ class MainActivity : Activity() {
 
 
     // Read-only checks of the recorder selected by the user. No credentials, port forwarding
-    // or discovery of other devices. Bind the connections to the current Wi-Fi network.
+    // or discovery of other devices. Bind the connections to the approved active network.
     private fun showLocalDiagnostics(host: String) {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork
-        if (network == null || cm.getNetworkCapabilities(network)
-                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
-            Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+        val network = nvrNetwork(host)
+        if (network == null) {
+            Toast.makeText(this, "Collegati al Wi-Fi di casa o alla VPN privata", Toast.LENGTH_LONG).show()
             return
         }
+        val connectionLabel = if (cm.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) "VPN privata" else "Wi-Fi"
         val report = TextView(this).apply {
             text = "Controllo in corso…\nAttendi qualche secondo."
             setPadding(dp(20), dp(12), dp(20), dp(12))
@@ -603,7 +615,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Risultato copiato", Toast.LENGTH_SHORT).show()
         }
         Thread {
-            val lines = mutableListOf("Wi-Fi: collegato", "NVR: " + host)
+            val lines = mutableListOf(connectionLabel + ": collegata", "NVR: " + host)
             lines.add("80 HTTP: " + probeLocal(network, host, 80, false))
             lines.add("80 RTSP: " + probeLocal(network, host, 80, true))
             lines.add("554 RTSP: " + probeLocal(network, host, 554, true))
@@ -668,6 +680,11 @@ class MainActivity : Activity() {
 
     @androidx.media3.common.util.UnstableApi
     private fun showUrmetLive(uri: Uri, username: String, password: String, position: Int = 1) {
+        val network = uri.host?.let { nvrNetwork(it) }
+        if (network == null) {
+            Toast.makeText(this, "Collegati al Wi-Fi di casa o alla VPN privata", Toast.LENGTH_LONG).show()
+            return
+        }
         liveDialog?.dismiss()
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
         val box = LinearLayout(this).apply {
@@ -878,6 +895,7 @@ class MainActivity : Activity() {
             val safeUri = uri.buildUpon().encodedAuthority(Uri.encode(username) + ":" +
                 Uri.encode(password) + "@" + uri.encodedAuthority).build()
             val source = RtspMediaSource.Factory()
+                .setSocketFactory(network.socketFactory)
                 .setForceUseRtpTcp(true)
                 .setTimeoutMs(10000L)
                 .createMediaSource(MediaItem.fromUri(safeUri))
@@ -896,6 +914,7 @@ class MainActivity : Activity() {
     @androidx.media3.common.util.UnstableApi
     private fun showUrmetGrid() {
         val settings = configuredNvr() ?: return
+        val network = nvrNetwork(settings.host) ?: return
         liveDialog?.dismiss()
         val d = Dialog(this)
         val box = LinearLayout(this).apply {
@@ -1014,7 +1033,7 @@ class MainActivity : Activity() {
                     val uri = channelUri(settings, channelAt(position), 1)
                     val privateUri = uri.buildUpon().encodedAuthority(Uri.encode(settings.user) + ":" +
                         Uri.encode(settings.password) + "@" + uri.encodedAuthority).build()
-                    val source = RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                    val source = RtspMediaSource.Factory().setSocketFactory(network.socketFactory).setForceUseRtpTcp(true)
                         .setTimeoutMs(10000L).createMediaSource(MediaItem.fromUri(privateUri))
                     p.setMediaSource(source)
                     p.prepare()
