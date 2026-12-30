@@ -44,12 +44,16 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val menuButton = Button(this).apply {
+        val menuButton = TextView(this).apply {
             text = "☰"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(panel)
+            textSize = 27f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(bg)
+            setBackgroundColor(accent)
             contentDescription = "Apri menu"
+            isClickable = true
+            isFocusable = true
             setOnClickListener { showSideMenu() }
         }
         header.addView(menuButton, LinearLayout.LayoutParams(dp(54), dp(48)))
