@@ -57,18 +57,20 @@ class MainActivity : Activity() {
             setOnClickListener { showSideMenu() }
         }
         menuButton.textSize = 22f
+        val menuYellow = Color.rgb(240, 190, 95)
+        menuButton.setTextColor(bg)
         menuButton.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(accent)
+            setColor(menuYellow)
             cornerRadius = dp(9).toFloat()
         }
+        header.addView(menuButton, LinearLayout.LayoutParams(dp(40), dp(40)))
         header.addView(TextView(this).apply {
             text = "ALBY SECURITY"
             textSize = 23f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), 0, 0, 0)
         })
-        header.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
-        header.addView(menuButton, LinearLayout.LayoutParams(dp(40), dp(40)))
         root.addView(header)
         root.addView(TextView(this).apply {
             text = "Il tuo sistema di videosorveglianza"
@@ -180,7 +182,7 @@ class MainActivity : Activity() {
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(dp(245), WindowManager.LayoutParams.MATCH_PARENT)
-            setGravity(Gravity.END)
+            setGravity(Gravity.START)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             attributes = attributes.apply { dimAmount = 0.55f }
         }
