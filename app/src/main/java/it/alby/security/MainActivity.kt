@@ -15,6 +15,15 @@ import android.content.ClipboardManager
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.net.ConnectException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.util.Locale
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -39,6 +48,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("alby_security_settings", MODE_PRIVATE) }
 
     private var liveDialog: Dialog? = null
+    private var sessionPassword: String? = null
 
     override fun onStop() {
         liveDialog?.dismiss()
@@ -100,12 +110,10 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE URMET", accent))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
-            val tile = cameraTile("URMET $i", "Canale $i")
-            if (i == 1) {
-                tile.isFocusable = true
-                tile.contentDescription = "URMET 1, prova video dal vivo"
-                tile.setOnClickListener { showUrmetLiveSetup() }
-            }
+            val tile = cameraTile("URMET $i", "Canale " + channelAt(i))
+            tile.isFocusable = true
+            tile.contentDescription = "URMET $i, video dal vivo"
+            tile.setOnClickListener { showUrmetPosition(i) }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(132)
@@ -131,7 +139,7 @@ class MainActivity : Activity() {
         root.addView(noorio)
 
         val note = TextView(this).apply {
-            text = "Configurazione dal menu laterale. Tocca URMET 1 per la prova video su Wi-Fi."
+            text = "Tocca una Urmet per il video live. Vista 4 Urmet dal menu."
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
@@ -187,12 +195,14 @@ class MainActivity : Activity() {
 
         menuItem("⌂  Panoramica") { showDashboard() }
         menuItem("⚙  Parametri NVR") { showSystemSettings() }
-        menuItem("▣  Telecamere Urmet") { showCameraMenu(false) }
+        menuItem("▣  Vista 4 Urmet") { showUrmetGrid() }
+        menuItem("▣  Ordine telecamere Urmet") { showUrmetOrderSettings() }
+        menuItem("⚙  Diagnosi Urmet") { showLocalDiagnostics(configHost()) }
         menuItem("◉  Telecamere Noorio") { showCameraMenu(true) }
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nProva video locale URMET 1. Gli altri canali non sono ancora collegati.")
+                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet in Wi-Fi: 4 canali. Le telecamere Noorio e l'accesso remoto sono ancora da integrare.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -275,31 +285,174 @@ class MainActivity : Activity() {
         }
     }
 
+
+    // The NVR stores one credential for all channels; password stays in memory unless the
+    // owner selects local encrypted storage. The AES key cannot be exported from Android Keystore.
+    private val nvrKeyAlias = "alby_nvr_aes_v1"
+    private fun configHost() = saved("nvr_ip", "").ifBlank { saved("urmet_1_host", "192.168.1.8") }
+    private fun configPort(): Int = if (prefs.getBoolean("nvr_configured", false)) {
+        saved("nvr_port", "80").toIntOrNull() ?: 80
+    } else saved("urmet_test_port", "80").toIntOrNull() ?: 80
+    private fun configUser() = saved("nvr_user").ifBlank { saved("urmet_1_user") }
+
+    private fun getNvrKey(create: Boolean): SecretKey? {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getKey(nvrKeyAlias, null) as? SecretKey
+        if (existing != null || !create) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(nvrKeyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build())
+        return generator.generateKey()
+    }
+
+    private fun encryptNvrPassword(password: String): Pair<String, String> {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, requireNotNull(getNvrKey(true)))
+        return Pair(Base64.encodeToString(cipher.iv, Base64.NO_WRAP),
+            Base64.encodeToString(cipher.doFinal(password.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
+    }
+
+    private fun storedNvrPassword(): String? = runCatching {
+        val blob = saved("nvr_secret_cipher")
+        val iv = saved("nvr_secret_iv")
+        if (blob.isBlank() || iv.isBlank()) return@runCatching null
+        val key = getNvrKey(false) ?: return@runCatching null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        String(cipher.doFinal(Base64.decode(blob, Base64.NO_WRAP)), Charsets.UTF_8)
+    }.getOrNull()
+
     private fun showSystemSettings() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
         }
-        val ip = field("IP del registratore Urmet", saved("nvr_ip", "192.168.1.8"))
-        val port = field("Porta RTSP (spesso 554)", saved("nvr_port", "554"), InputType.TYPE_CLASS_NUMBER)
-        val user = field("Nome utente NVR", saved("nvr_user"))
+        val ip = field("IP del registratore Urmet", configHost())
+        val port = field("Porta RTSP", configPort().toString(), InputType.TYPE_CLASS_NUMBER)
+        val user = field("Nome utente NVR", configUser())
+        val previous = sessionPassword ?: storedNvrPassword()
+        val password = field(if (previous == null) "Password del registratore" else "Password già impostata (lascia vuoto)", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            isSaveEnabled = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val remember = CheckBox(this).apply {
+            text = "Ricorda password in modo protetto sul telefono"
+            isChecked = prefs.contains("nvr_secret_cipher") || !prefs.getBoolean("nvr_configured", false)
+        }
         layout.addView(ip)
         layout.addView(port)
         layout.addView(user)
-        AlertDialog.Builder(this)
-            .setTitle("Configurazione Urmet")
-            .setMessage("Inserisci i dati del registratore. La porta e il protocollo esatti dipendono dal modello e dalle impostazioni dell'NVR.")
-            .setView(layout)
+        layout.addView(password)
+        layout.addView(remember)
+        val d = AlertDialog.Builder(this).setTitle("Parametri Urmet")
+            .setMessage("Una sola configurazione per tutte e quattro le telecamere. La password non viene inviata né condivisa.")
+            .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("Annulla", null)
-            .setPositiveButton("Salva") { _, _ ->
-                store("nvr_ip", ip.text.toString())
-                store("nvr_port", port.text.toString().ifBlank { "554" })
-                store("nvr_user", user.text.toString())
-                showDashboard()
+            .setPositiveButton("Salva", null).create()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.setOnDismissListener { password.text?.clear() }
+        d.show()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val address = ip.text.toString().trim()
+            val p = port.text.toString().toIntOrNull()
+            val name = user.text.toString().trim()
+            val entered = password.text.toString()
+            if (!privateIpv4(address)) { ip.error = "IP della rete privata non valido"; return@setOnClickListener }
+            if (p == null || p !in 1..65535) { port.error = "Porta non valida"; return@setOnClickListener }
+            if (name.isBlank()) { user.error = "Inserisci il nome utente"; return@setOnClickListener }
+            val changed = address != configHost() || name != configUser() || p != configPort()
+            val pass = if (entered.isNotEmpty()) entered else if (!changed) previous else null
+            if (pass.isNullOrEmpty()) { password.error = "Inserisci la password del registratore"; return@setOnClickListener }
+            val editor = prefs.edit()
+            var savedSecurely = false
+            if (remember.isChecked) {
+                val protected = runCatching { encryptNvrPassword(pass) }.getOrNull()
+                if (protected != null) {
+                    editor.putString("nvr_secret_iv", protected.first)
+                        .putString("nvr_secret_cipher", protected.second)
+                    savedSecurely = true
+                } else {
+                    editor.remove("nvr_secret_iv").remove("nvr_secret_cipher")
+                }
+            } else {
+                editor.remove("nvr_secret_iv").remove("nvr_secret_cipher")
             }
-            .show()
+            sessionPassword = pass
+            editor.putString("nvr_ip", address).putString("nvr_port", p.toString())
+                .putString("nvr_user", name).putBoolean("nvr_configured", true).apply()
+            val warning = remember.isChecked && !savedSecurely
+            d.dismiss()
+            showDashboard()
+            Toast.makeText(this, if (warning) "Password disponibile solo per questa sessione" else "Parametri Urmet salvati", Toast.LENGTH_LONG).show()
+        }
     }
 
+    private fun channelAt(position: Int): Int = prefs.getInt("urmet_order_" + position, position).coerceIn(1, 4)
+
+    private fun showUrmetOrderSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val labels = listOf("Canale 1", "Canale 2", "Canale 3", "Canale 4")
+        val controls = (1..4).map { position ->
+            box.addView(TextView(this).apply { text = "Riquadro URMET " + position })
+            Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+                setSelection(channelAt(position)-1)
+                box.addView(this)
+            }
+        }
+        val d = AlertDialog.Builder(this).setTitle("Ordine dei riquadri Urmet")
+            .setMessage("Assegna ogni canale a una posizione diversa. Non cambia la configurazione sul registratore.")
+            .setView(box).setNegativeButton("Annulla", null).setPositiveButton("Salva", null).create()
+        d.show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val order = controls.map { it.selectedItemPosition + 1 }
+            if (order.distinct().size != 4) {
+                Toast.makeText(this, "Assegna ciascun canale una sola volta", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val editor = prefs.edit()
+            order.forEachIndexed { index, ch -> editor.putInt("urmet_order_" + (index + 1), ch) }
+            editor.apply()
+            d.dismiss()
+            showDashboard()
+        }
+    }
+
+    private class UrmetCredentials(val host: String, val port: Int, val user: String, val password: String)
+    private fun configuredNvr(): UrmetCredentials? {
+        if (!onWifi()) {
+            Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+            return null
+        }
+        val address = configHost()
+        val port = configPort()
+        val user = configUser()
+        val pass = sessionPassword ?: storedNvrPassword()
+        if (!privateIpv4(address) || port !in 1..65535 || user.isBlank() || pass.isNullOrEmpty()) {
+            Toast.makeText(this, "Imposta i Parametri NVR dal menu laterale", Toast.LENGTH_LONG).show()
+            return null
+        }
+        return UrmetCredentials(address, port, user, pass)
+    }
+
+    private fun channelUri(settings: UrmetCredentials, channel: Int, subtype: Int): Uri =
+        Uri.parse("rtsp://" + settings.host + ":" + settings.port + "/rtsp/streaming?channel=" +
+            String.format(Locale.US, "%02d", channel) + "&subtype=" + subtype)
+
+    private fun showUrmetPosition(position: Int) {
+        val settings = configuredNvr() ?: return
+        showUrmetLive(channelUri(settings, channelAt(position), 0), settings.user, settings.password, position)
+    }
 
     // The first connection is deliberately local-only and read-only.
     // RTSP port and path vary across recorder models/firmware; the presets are test candidates.
@@ -469,7 +622,7 @@ class MainActivity : Activity() {
                 socket.soTimeout = 1800
                 val request = if (rtsp) {
                     "DESCRIBE rtsp://" + host + ":" + port +
-                        "/ip01/1 RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: AlbySecurity\r\n\r\n"
+                        "/rtsp/streaming?channel=01&subtype=0 RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: AlbySecurity\r\n\r\n"
                 } else {
                     "GET / HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
                 }
@@ -508,7 +661,7 @@ class MainActivity : Activity() {
     }
 
     @androidx.media3.common.util.UnstableApi
-    private fun showUrmetLive(uri: Uri, username: String, password: String) {
+    private fun showUrmetLive(uri: Uri, username: String, password: String, position: Int = 1) {
         liveDialog?.dismiss()
         val dialog = Dialog(this)
         val box = LinearLayout(this).apply {
@@ -517,7 +670,7 @@ class MainActivity : Activity() {
             setBackgroundColor(panel)
         }
         val status = TextView(this).apply {
-            text = "URMET 1 — Connessione in corso…"
+            text = "URMET " + position + " — Connessione in corso…"
             textSize = 16f
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(12))
@@ -530,7 +683,7 @@ class MainActivity : Activity() {
         box.addView(videoLayout, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(235)))
         box.addView(Button(this).apply {
-            text = "Chiudi prova"
+            text = "Chiudi video"
             setOnClickListener { dialog.dismiss() }
         })
         dialog.setContentView(box)
@@ -571,13 +724,13 @@ class MainActivity : Activity() {
                 override fun onRenderedFirstFrame() {
                     if (active && player === p) {
                         outputReady = true
-                        status.text = "URMET 1 — Video collegato"
+                        status.text = "URMET " + position + " — Video collegato"
                     }
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (!active || player !== p) return
                     when (playbackState) {
-                        Player.STATE_READY -> if (!outputReady) status.text = "URMET 1 — Attendo immagini…"
+                        Player.STATE_READY -> if (!outputReady) status.text = "URMET " + position + " — Attendo immagini…"
                         Player.STATE_ENDED -> fail("Flusso interrotto. Chiudi e riprova.")
                     }
                 }
@@ -602,6 +755,143 @@ class MainActivity : Activity() {
             }, 20000L)
         } catch (_: Exception) {
             fail("Impossibile avviare il lettore video.")
+        }
+    }
+
+
+    @androidx.media3.common.util.UnstableApi
+    private fun showUrmetGrid() {
+        val settings = configuredNvr() ?: return
+        liveDialog?.dismiss()
+        val d = Dialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            setBackgroundColor(bg)
+        }
+        box.addView(sectionTitle("TELECAMERE URMET", accent))
+        val cells = mutableListOf<Triple<Int, PlayerView, TextView>>()
+        for (row in 0..1) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (col in 0..1) {
+                val i = row * 2 + col + 1
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    setBackgroundColor(panel)
+                }
+                card.addView(TextView(this).apply {
+                    text = "URMET " + i + " • CH " + channelAt(i)
+                    textSize = 13f
+                    setTextColor(accent)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(2), dp(2), 0, dp(4))
+                })
+                val v = PlayerView(this).apply {
+                    useController = false
+                    setBackgroundColor(Color.BLACK)
+                }
+                val status = TextView(this).apply {
+                    text = "Connessione…"
+                    setTextColor(Color.LTGRAY)
+                    textSize = 11f
+                }
+                val open = TextView(this).apply {
+                    text = "Ingrandisci"
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    minHeight = dp(32)
+                    setOnClickListener {
+                        d.dismiss()
+                        showUrmetPosition(i)
+                    }
+                }
+                card.addView(v, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(105)))
+                card.addView(status)
+                card.addView(open)
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                }
+                line.addView(card, lp)
+                cells.add(Triple(i, v, status))
+            }
+            box.addView(line)
+        }
+        box.addView(TextView(this).apply {
+            text = "Anteprime a bassa risoluzione. Ingrandisci per il video principale."
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(6), 0, 0)
+        })
+        box.addView(Button(this).apply {
+            text = "Chiudi"
+            setOnClickListener { d.dismiss() }
+        })
+        val players = mutableMapOf<Int, ExoPlayer>()
+        val handler = Handler(Looper.getMainLooper())
+        var active = true
+        d.setContentView(ScrollView(this).apply { addView(box) })
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.setOnDismissListener {
+            active = false
+            handler.removeCallbacksAndMessages(null)
+            cells.forEach { (_, v, _) -> v.player = null }
+            players.values.forEach { runCatching { it.release() } }
+            players.clear()
+            if (liveDialog === d) liveDialog = null
+        }
+        liveDialog = d
+        d.show()
+        d.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        cells.forEachIndexed { index, (position, view, status) ->
+            // Stagger initial connections. Each player owns one independent secondary stream.
+            handler.postDelayed({
+                if (!active) return@postDelayed
+                var ready = false
+                fun fail(message: String) {
+                    status.text = message
+                    view.player = null
+                    players.remove(position)?.let { runCatching { it.release() } }
+                }
+                try {
+                    val p = ExoPlayer.Builder(this).build()
+                    players[position] = p
+                    view.player = p
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+                    p.addListener(object : Player.Listener {
+                        override fun onRenderedFirstFrame() {
+                            if (active && players[position] === p) {
+                                ready = true
+                                status.text = "Live"
+                            }
+                        }
+                        override fun onPlayerError(error: PlaybackException) {
+                            if (active && players[position] === p) fail("Anteprima non disponibile")
+                        }
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (active && players[position] === p && playbackState == Player.STATE_ENDED)
+                                fail("Flusso interrotto")
+                        }
+                    })
+                    val uri = channelUri(settings, channelAt(position), 1)
+                    val privateUri = uri.buildUpon().encodedAuthority(Uri.encode(settings.user) + ":" +
+                        Uri.encode(settings.password) + "@" + uri.encodedAuthority).build()
+                    val source = RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                        .setTimeoutMs(10000L).createMediaSource(MediaItem.fromUri(privateUri))
+                    p.setMediaSource(source)
+                    p.prepare()
+                    p.playWhenReady = true
+                    handler.postDelayed({
+                        if (active && !ready && players[position] === p) fail("Nessuna immagine")
+                    }, 20000L)
+                } catch (_: Exception) {
+                    if (active) fail("Anteprima non disponibile")
+                }
+            }, index * 250L)
         }
     }
 
