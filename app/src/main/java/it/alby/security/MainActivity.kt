@@ -174,7 +174,8 @@ class MainActivity : Activity() {
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione 0.4.0\\nPannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
+                .setMessage("Versione 0.4.0
+Pannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
                 .setPositiveButton("OK", null)
                 .show()
         }
