@@ -56,14 +56,19 @@ class MainActivity : Activity() {
             isFocusable = true
             setOnClickListener { showSideMenu() }
         }
-        header.addView(menuButton, LinearLayout.LayoutParams(dp(54), dp(48)))
+        menuButton.textSize = 22f
+        menuButton.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(accent)
+            cornerRadius = dp(9).toFloat()
+        }
         header.addView(TextView(this).apply {
             text = "ALBY SECURITY"
-            textSize = 25f
+            textSize = 23f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), 0, 0, 0)
         })
+        header.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
+        header.addView(menuButton, LinearLayout.LayoutParams(dp(40), dp(40)))
         root.addView(header)
         root.addView(TextView(this).apply {
             text = "Il tuo sistema di videosorveglianza"
@@ -75,8 +80,8 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE URMET"))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
-            val tile = cameraTile("URMET $i", "Canale $i", "Tocca per configurare") {
-                showCameraSettings("urmet_$i", "URMET $i", "Canale $i", false)
+            val tile = cameraTile("URMET $i", "Canale $i", "Parametri dal menu") {
+                Toast.makeText(this, "Apri il menu per modificare i parametri Urmet", Toast.LENGTH_SHORT).show()
             }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
@@ -91,8 +96,8 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE NOORIO"))
         val noorio = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..3) {
-            val tile = cameraTile("NOORIO $i", "B200-SE", "Tocca per configurare") {
-                showCameraSettings("noorio_$i", "NOORIO $i", "B200-SE", true)
+            val tile = cameraTile("NOORIO $i", "B200-SE", "Parametri dal menu") {
+                Toast.makeText(this, "Apri il menu per modificare i parametri Noorio", Toast.LENGTH_SHORT).show()
             }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
@@ -105,7 +110,7 @@ class MainActivity : Activity() {
         root.addView(noorio)
 
         val note = TextView(this).apply {
-            text = "Tocca una telecamera per configurarla. Video live non ancora collegato."
+            text = "Configurazione disponibile dal menu laterale. Video live non ancora collegato."
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
@@ -160,14 +165,13 @@ class MainActivity : Activity() {
         }
 
         menuItem("⌂  Panoramica") { showDashboard() }
-        menuItem("⚙  Parametri") { showSystemSettings() }
-        menuItem("▣  Urmet") { showCameraMenu(false) }
-        menuItem("⚙  Configura sistema") { showSystemSettings() }
+        menuItem("⚙  Parametri NVR") { showSystemSettings() }
+        menuItem("▣  Telecamere Urmet") { showCameraMenu(false) }
         menuItem("◉  Telecamere Noorio") { showCameraMenu(true) }
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione 0.4.0\\nPannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
+                .setMessage("Versione 0.9.0\\nPannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -175,14 +179,14 @@ class MainActivity : Activity() {
         dialog.setContentView(menu)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(dp(285), WindowManager.LayoutParams.MATCH_PARENT)
-            setGravity(Gravity.START)
+            setLayout(dp(245), WindowManager.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.END)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             attributes = attributes.apply { dimAmount = 0.55f }
         }
         dialog.show()
-        dialog.window?.setLayout(dp(285), WindowManager.LayoutParams.MATCH_PARENT)
-        dialog.window?.setGravity(Gravity.START)
+        dialog.window?.setLayout(dp(245), WindowManager.LayoutParams.MATCH_PARENT)
+        dialog.window?.setGravity(Gravity.END)
     }
 
     private fun showCameraMenu(isNoorio: Boolean) {
