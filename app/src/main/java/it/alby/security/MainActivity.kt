@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.Network
+import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import java.net.InetAddress
@@ -204,6 +205,9 @@ class MainActivity : Activity() {
         menuItem("⚙  Parametri NVR") { showSystemSettings() }
         menuItem("▣  Vista 4 Urmet") { showUrmetGrid() }
         menuItem("▣  Ordine telecamere Urmet") { showUrmetOrderSettings() }
+        menuItem(if (urmetVpnActive()) "◉  Disattiva VPN" else "◉  Attiva VPN") {
+            controlTailscale(!urmetVpnActive())
+        }
         menuItem("⚙  Diagnosi Urmet") { showLocalDiagnostics(configHost()) }
         menuItem("◉  Telecamere Noorio") { showCameraMenu(true) }
         menuItem("ⓘ  Informazioni") {
@@ -487,6 +491,78 @@ class MainActivity : Activity() {
             return if (route != null && route.destination.prefixLength >= 8) network else null
         }
         return if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) network else null
+    }
+
+    private val tailscalePackage = "com.tailscale.ipn"
+
+    private fun hasActiveVpn(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    }
+
+    private fun urmetVpnActive(): Boolean =
+        hasActiveVpn() && nvrNetwork(configHost()) != null
+
+    private fun openTailscale() {
+        val launch = packageManager.getLaunchIntentForPackage(tailscalePackage)
+        if (launch != null) {
+            runCatching { startActivity(launch) }.onFailure {
+                Toast.makeText(this, "Apri Tailscale dal telefono", Toast.LENGTH_LONG).show()
+            }
+        } else {
+            Toast.makeText(this, "Installa Tailscale dal Play Store", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun controlTailscale(connect: Boolean) {
+        if (packageManager.getLaunchIntentForPackage(tailscalePackage) == null) {
+            Toast.makeText(this, "Installa e configura Tailscale sul telefono", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (connect && hasActiveVpn() && !urmetVpnActive()) {
+            AlertDialog.Builder(this).setTitle("VPN già attiva")
+                .setMessage("La VPN corrente non ha un percorso per Urmet. Verifica Tailscale prima di cambiare collegamento.")
+                .setPositiveButton("Apri Tailscale") { _, _ -> openTailscale() }
+                .setNegativeButton("Annulla", null).show()
+            return
+        }
+
+        // Tailscale exposes these official Android automation actions. Scope every
+        // request to Tailscale; the button never controls an unrelated VPN.
+        val command = if (connect) "com.tailscale.ipn.CONNECT_VPN" else "com.tailscale.ipn.DISCONNECT_VPN"
+        val intent = Intent(command).setPackage(tailscalePackage)
+        val launched = runCatching { startActivity(intent) }.isSuccess
+        if (!launched) {
+            // Compatibility with earlier Tailscale releases using IPNReceiver.
+            runCatching {
+                sendBroadcast(Intent(command).setClassName(tailscalePackage, "com.tailscale.ipn.IPNReceiver"))
+            }
+        }
+        val handler = Handler(Looper.getMainLooper())
+        val dialog = AlertDialog.Builder(this).setTitle(if (connect) "Attiva VPN" else "Disattiva VPN")
+            .setMessage(if (connect) "Connessione a Tailscale in corso…" else "Disconnessione da Tailscale in corso…")
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton("Apri Tailscale") { _, _ -> openTailscale() }.create()
+        dialog.setOnDismissListener { handler.removeCallbacksAndMessages(null) }
+        dialog.show()
+        var attempts = 0
+        val check = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing || isFinishing || isDestroyed) return
+                val done = if (connect) urmetVpnActive() else !hasActiveVpn()
+                if (done) {
+                    dialog.dismiss()
+                    Toast.makeText(this@MainActivity,
+                        if (connect) "VPN attiva per Urmet" else "VPN disattivata", Toast.LENGTH_LONG).show()
+                } else if (++attempts < 40) {
+                    handler.postDelayed(this, 500L)
+                } else {
+                    dialog.setMessage("Stato non confermato. Apri Tailscale e verifica il collegamento.")
+                }
+            }
+        }
+        handler.postDelayed(check, 500L)
     }
 
     private fun showUrmetLiveSetup() {
