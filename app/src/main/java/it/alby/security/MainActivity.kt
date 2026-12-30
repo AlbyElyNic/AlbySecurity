@@ -216,7 +216,7 @@ class MainActivity : Activity() {
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet: 4 canali, Wi-Fi o VPN privata configurata. La connessione VPN richiede un ponte a casa. Noorio: portale ufficiale integrato nella schermata interna; seleziona la telecamera nel portale.")
+                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nVideo Urmet: 4 canali, Wi-Fi o VPN privata configurata. La connessione VPN richiede un ponte a casa. Noorio: portale ufficiale tramite scheda Chrome integrata, con ritorno all'app; seleziona la telecamera nel portale.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -235,7 +235,28 @@ class MainActivity : Activity() {
     }
 
     private fun openNoorioPortal() {
-        startActivity(Intent(this, NoorioActivity::class.java))
+        // Chrome Custom Tabs use the real browser engine and its existing
+        // authenticated session. The app never reads portal credentials.
+        val uri = Uri.parse("https://webclient.noorio.com/")
+        val session = Bundle().apply {
+            putBinder("android.support.customtabs.extra.SESSION", null)
+        }
+        val browser = Intent(Intent.ACTION_VIEW, uri).apply {
+            putExtras(session)
+            putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", bg)
+            putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+            setPackage("com.android.chrome")
+        }
+        try {
+            startActivity(browser)
+        } catch (_: android.content.ActivityNotFoundException) {
+            // Use another installed browser capable of handling Custom Tabs.
+            try {
+                startActivity(browser.setPackage(null))
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, "Installa Chrome per visualizzare Noorio", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun showCameraMenu(isNoorio: Boolean) {
