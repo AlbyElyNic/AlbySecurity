@@ -137,8 +137,8 @@ class NoorioActivity : Activity() {
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    progress.progress = newProgress
-                    progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+                    this@NoorioActivity.progress.progress = newProgress
+                    this@NoorioActivity.progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
                 }
                 override fun onPermissionRequest(request: PermissionRequest) {
                     // Viewing incoming video needs no access to the phone camera or microphone.
