@@ -36,6 +36,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.InputType
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import androidx.media3.common.VideoSize
+import kotlin.math.max
+import kotlin.math.min
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
@@ -663,31 +669,152 @@ class MainActivity : Activity() {
     @androidx.media3.common.util.UnstableApi
     private fun showUrmetLive(uri: Uri, username: String, password: String, position: Int = 1) {
         liveDialog?.dismiss()
-        val dialog = Dialog(this)
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            setBackgroundColor(panel)
+            setBackgroundColor(bg)
+            fitsSystemWindows = true
         }
         val status = TextView(this).apply {
             text = "URMET " + position + " — Connessione in corso…"
-            textSize = 16f
+            textSize = 15f
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, dp(12))
-        }
-        val videoLayout = PlayerView(this).apply {
-            useController = false
-            setBackgroundColor(Color.BLACK)
+            setPadding(dp(12), dp(12), dp(12), dp(8))
         }
         box.addView(status)
-        box.addView(videoLayout, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(235)))
-        box.addView(Button(this).apply {
-            text = "Chiudi video"
-            setOnClickListener { dialog.dismiss() }
+        val viewport = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+        }
+        // TextureView instead of SurfaceView keeps the video transformable and clipped.
+        val videoLayout = layoutInflater.inflate(R.layout.urmet_zoom_player, viewport, false) as PlayerView
+        viewport.addView(videoLayout, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val gestureLayer = View(this).apply {
+            isClickable = true
+            contentDescription = "Video Urmet. Allarga due dita per zoom, trascina per spostare l'immagine."
+        }
+        viewport.addView(gestureLayer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        box.addView(viewport, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val zoomLabel = TextView(this).apply {
+            text = "1,0×"
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            textSize = 13f
+        }
+        var zoom = 1f
+        var panX = 0f
+        var panY = 0f
+        var aspect = 16f / 9f
+        fun fitSize(): Pair<Float, Float> {
+            val width = viewport.width.toFloat().coerceAtLeast(1f)
+            val height = viewport.height.toFloat().coerceAtLeast(1f)
+            val fitW = min(width, height * aspect)
+            return Pair(fitW, fitW / aspect)
+        }
+        fun applyZoom() {
+            if (viewport.width <= 0 || viewport.height <= 0) return
+            val (fitW, fitH) = fitSize()
+            val limitX = max(0f, (fitW * zoom - viewport.width) / 2f)
+            val limitY = max(0f, (fitH * zoom - viewport.height) / 2f)
+            panX = panX.coerceIn(-limitX, limitX)
+            panY = panY.coerceIn(-limitY, limitY)
+            videoLayout.pivotX = videoLayout.width / 2f
+            videoLayout.pivotY = videoLayout.height / 2f
+            videoLayout.scaleX = zoom
+            videoLayout.scaleY = zoom
+            videoLayout.translationX = panX
+            videoLayout.translationY = panY
+            zoomLabel.text = String.format(Locale.ITALY, "%.1f×", zoom)
+        }
+        fun zoomAt(newZoom: Float, focusX: Float, focusY: Float) {
+            val next = newZoom.coerceIn(1f, 5f)
+            val factor = next / zoom
+            val x = focusX - viewport.width / 2f
+            val y = focusY - viewport.height / 2f
+            panX = x - (x - panX) * factor
+            panY = y - (y - panY) * factor
+            zoom = next
+            applyZoom()
+        }
+        fun resetZoom() {
+            zoom = 1f
+            panX = 0f
+            panY = 0f
+            applyZoom()
+        }
+        val scaling = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                zoomAt(zoom * detector.scaleFactor, detector.focusX, detector.focusY)
+                return true
+            }
+        }).apply { setQuickScaleEnabled(false) }
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (zoom > 1f) {
+                    panX -= distanceX
+                    panY -= distanceY
+                    applyZoom()
+                }
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (zoom > 1f) resetZoom() else zoomAt(2f, e.x, e.y)
+                return true
+            }
+        })
+        var hadMultipleFingers = false
+        gestureLayer.setOnTouchListener { v, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) hadMultipleFingers = false
+            if (event.pointerCount > 1) hadMultipleFingers = true
+            scaling.onTouchEvent(event)
+            if (!hadMultipleFingers) gesture.onTouchEvent(event)
+            else if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                gesture.onTouchEvent(cancel)
+                cancel.recycle()
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP && !hadMultipleFingers) v.performClick()
+            true
+        }
+        viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyZoom() }
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setBackgroundColor(panel)
+        }
+        fun button(label: String, action: () -> Unit) {
+            actions.addView(Button(this).apply {
+                text = label
+                textSize = 12f
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+        button("Adatta") { resetZoom() }
+        button("Riempi") {
+            val (fitW, fitH) = fitSize()
+            zoomAt(max(viewport.width / fitW, viewport.height / fitH), viewport.width / 2f, viewport.height / 2f)
+        }
+        actions.addView(zoomLabel, LinearLayout.LayoutParams(dp(54), dp(48)))
+        button("Chiudi") { dialog.dismiss() }
+        box.addView(actions)
+        box.addView(TextView(this).apply {
+            text = "Due dita per lo zoom • Trascina per spostare"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
         })
         dialog.setContentView(box)
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val handler = Handler(Looper.getMainLooper())
         var player: ExoPlayer? = null
         var active = true
@@ -712,8 +839,8 @@ class MainActivity : Activity() {
         }
         liveDialog = dialog
         dialog.show()
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try {
             val p = ExoPlayer.Builder(this).build()
             player = p
@@ -721,6 +848,13 @@ class MainActivity : Activity() {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             p.addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        aspect = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio /
+                            videoSize.height.toFloat()).coerceAtLeast(0.1f)
+                        applyZoom()
+                    }
+                }
                 override fun onRenderedFirstFrame() {
                     if (active && player === p) {
                         outputReady = true
