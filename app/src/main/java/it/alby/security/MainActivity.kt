@@ -82,9 +82,7 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE URMET"))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
-            val tile = cameraTile("URMET $i", "Canale $i", "Parametri dal menu") {
-                Toast.makeText(this, "Apri il menu per modificare i parametri Urmet", Toast.LENGTH_SHORT).show()
-            }
+            val tile = cameraTile("URMET $i", "Canale $i")
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(132)
@@ -98,9 +96,7 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE NOORIO"))
         val noorio = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..3) {
-            val tile = cameraTile("NOORIO $i", "B200-SE", "Parametri dal menu") {
-                Toast.makeText(this, "Apri il menu per modificare i parametri Noorio", Toast.LENGTH_SHORT).show()
-            }
+            val tile = cameraTile("NOORIO $i", "B200-SE")
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(112)
@@ -221,18 +217,13 @@ class MainActivity : Activity() {
 
     private fun cameraTile(
         name: String,
-        subtitle: String,
-        state: String,
-        onTap: () -> Unit
+        subtitle: String
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(panel)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onTap() }
             addView(TextView(this@MainActivity).apply {
                 text = "◉"
                 textSize = 23f
@@ -248,11 +239,6 @@ class MainActivity : Activity() {
                 text = subtitle
                 textSize = 11f
                 setTextColor(Color.LTGRAY)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = state
-                textSize = 10f
-                setTextColor(Color.rgb(240, 190, 95))
             })
         }
     }
