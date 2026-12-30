@@ -5,16 +5,24 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.*
 
 class MainActivity : Activity() {
+    // Palette and camera order intentionally preserved.
     private val bg = Color.rgb(13, 19, 29)
     private val panel = Color.rgb(25, 35, 49)
     private val accent = Color.rgb(38, 190, 145)
-    private var recorderIp = "192.168.1.8"
-    private var rtspPort = "80"
+    private val prefs by lazy { getSharedPreferences("alby_security_settings", MODE_PRIVATE) }
+
+    private fun saved(key: String, fallback: String = ""): String =
+        prefs.getString(key, fallback) ?: fallback
+
+    private fun store(key: String, value: String) {
+        prefs.edit().putString(key, value.trim()).apply()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,13 +37,12 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(24), dp(18), dp(18))
             setBackgroundColor(bg)
         }
-        val header = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "ALBY SECURITY"
             textSize = 25f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
-        }
-        root.addView(header)
+        })
         root.addView(TextView(this).apply {
             text = "Il tuo sistema di videosorveglianza"
             textSize = 14f
@@ -44,7 +51,7 @@ class MainActivity : Activity() {
         })
 
         val status = TextView(this).apply {
-            text = "URMET  •  $recorderIp:$rtspPort\nConnessione video da configurare"
+            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}\nParametri salvati sul dispositivo"
             textSize = 13f
             setTextColor(accent)
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -52,10 +59,18 @@ class MainActivity : Activity() {
         }
         root.addView(status)
 
+        val systemSettings = Button(this).apply {
+            text = "CONFIGURA SISTEMA"
+            setOnClickListener { showSystemSettings() }
+        }
+        root.addView(systemSettings)
+
         root.addView(sectionTitle("TELECAMERE URMET"))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
-            val tile = cameraTile("URMET $i", "Canale $i", "In attesa del flusso video")
+            val tile = cameraTile("URMET $i", "Canale $i", "Tocca per configurare") {
+                showCameraSettings("urmet_$i", "URMET $i", "Canale $i", false)
+            }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(132)
@@ -69,7 +84,9 @@ class MainActivity : Activity() {
         root.addView(sectionTitle("TELECAMERE NOORIO"))
         val noorio = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..3) {
-            val tile = cameraTile("NOORIO $i", "B200-SE", "Integrazione da verificare")
+            val tile = cameraTile("NOORIO $i", "B200-SE", "Tocca per configurare") {
+                showCameraSettings("noorio_$i", "NOORIO $i", "B200-SE", true)
+            }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(112)
@@ -80,22 +97,14 @@ class MainActivity : Activity() {
         }
         root.addView(noorio)
 
-        val spacer = View(this)
-        root.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
-        val settings = Button(this).apply {
-            text = "IMPOSTAZIONI REGISTRATORE"
-            setOnClickListener { showRecorderSettings() }
-        }
-        root.addView(settings)
         val note = TextView(this).apply {
-            text = "Versione iniziale 0.1.0 • Anteprima interfaccia: nessun video live ancora collegato"
+            text = "Tocca una telecamera per configurarla. Video live non ancora collegato."
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(12), 0, 0)
         }
         root.addView(note)
-
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -107,12 +116,20 @@ class MainActivity : Activity() {
         setPadding(dp(2), dp(18), 0, dp(6))
     }
 
-    private fun cameraTile(name: String, subtitle: String, state: String): LinearLayout {
+    private fun cameraTile(
+        name: String,
+        subtitle: String,
+        state: String,
+        onTap: () -> Unit
+    ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(panel)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onTap() }
             addView(TextView(this@MainActivity).apply {
                 text = "◉"
                 textSize = 23f
@@ -137,33 +154,71 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showRecorderSettings() {
+    private fun field(label: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT): EditText {
+        return EditText(this).apply {
+            hint = label
+            inputType = type
+            setSingleLine()
+            setText(value)
+        }
+    }
+
+    private fun showSystemSettings() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
         }
-        val ip = EditText(this).apply {
-            hint = "Indirizzo IP"
-            setSingleLine()
-            setText(recorderIp)
-        }
-        val port = EditText(this).apply {
-            hint = "Porta RTSP"
-            inputType = 2
-            setSingleLine()
-            setText(rtspPort)
-        }
+        val ip = field("IP del registratore Urmet", saved("nvr_ip", "192.168.1.8"))
+        val port = field("Porta RTSP (spesso 554)", saved("nvr_port", "554"), InputType.TYPE_CLASS_NUMBER)
+        val user = field("Nome utente NVR", saved("nvr_user"))
         layout.addView(ip)
         layout.addView(port)
+        layout.addView(user)
         AlertDialog.Builder(this)
-            .setTitle("Registratore Urmet")
-            .setMessage("Inserisci i parametri locali del registratore. Non inserire qui la password: la gestione protetta delle credenziali sarà aggiunta in una fase successiva.")
+            .setTitle("Configurazione Urmet")
+            .setMessage("Inserisci i dati del registratore. La porta e il protocollo esatti dipendono dal modello e dalle impostazioni dell'NVR.")
             .setView(layout)
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Salva") { _, _ ->
-                recorderIp = ip.text.toString().ifBlank { "192.168.1.8" }
-                rtspPort = port.text.toString().ifBlank { "80" }
+                store("nvr_ip", ip.text.toString())
+                store("nvr_port", port.text.toString().ifBlank { "554" })
+                store("nvr_user", user.text.toString())
                 showDashboard()
+            }
+            .show()
+    }
+
+    private fun showCameraSettings(key: String, title: String, subtitle: String, isNoorio: Boolean) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val host = field("Indirizzo IP / host (se disponibile)", saved("${key}_host"))
+        val port = field("Porta RTSP", saved("${key}_port", "554"), InputType.TYPE_CLASS_NUMBER)
+        val username = field("Nome utente (se richiesto)", saved("${key}_user"))
+        val stream = field("Percorso stream (opzionale)", saved("${key}_stream"))
+        layout.addView(host)
+        layout.addView(port)
+        layout.addView(username)
+        if (!isNoorio) layout.addView(stream)
+
+        val message = if (isNoorio) {
+            "Modello $subtitle. Il collegamento diretto delle Noorio B200-SE deve ancora essere verificato: non è confermato il supporto RTSP/ONVIF. Qui puoi preparare i parametri, senza modificare la configurazione originale delle telecamere."
+        } else {
+            "Impostazioni del canale sul registratore Urmet. L'indirizzo e il percorso effettivo dello stream vanno verificati sul tuo NVR."
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Configura $title")
+            .setMessage(message)
+            .setView(layout)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Salva") { _, _ ->
+                store("${key}_host", host.text.toString())
+                store("${key}_port", port.text.toString().ifBlank { "554" })
+                store("${key}_user", username.text.toString())
+                if (!isNoorio) store("${key}_stream", stream.text.toString())
+                Toast.makeText(this, "Parametri salvati sul telefono", Toast.LENGTH_SHORT).show()
             }
             .show()
     }
