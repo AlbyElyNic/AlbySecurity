@@ -69,8 +69,7 @@ class MainActivity : Activity() {
         })
 
         val status = TextView(this).apply {
-            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}
-Parametri salvati sul dispositivo"
+            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}\\nParametri salvati sul dispositivo"
             textSize = 13f
             setTextColor(accent)
             setPadding(dp(12), dp(12), dp(12), dp(12))
