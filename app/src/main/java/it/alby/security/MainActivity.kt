@@ -4,6 +4,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -19,6 +28,13 @@ class MainActivity : Activity() {
     private val panel = Color.rgb(25, 35, 49)
     private val accent = Color.rgb(38, 190, 145)
     private val prefs by lazy { getSharedPreferences("alby_security_settings", MODE_PRIVATE) }
+
+    private var liveDialog: Dialog? = null
+
+    override fun onStop() {
+        liveDialog?.dismiss()
+        super.onStop()
+    }
 
     private fun saved(key: String, fallback: String = ""): String =
         prefs.getString(key, fallback) ?: fallback
@@ -76,6 +92,11 @@ class MainActivity : Activity() {
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
             val tile = cameraTile("URMET $i", "Canale $i")
+            if (i == 1) {
+                tile.isFocusable = true
+                tile.contentDescription = "URMET 1, prova video dal vivo"
+                tile.setOnClickListener { showUrmetLiveSetup() }
+            }
             val params = GridLayout.LayoutParams().apply {
                 width = 0
                 height = dp(132)
@@ -101,7 +122,7 @@ class MainActivity : Activity() {
         root.addView(noorio)
 
         val note = TextView(this).apply {
-            text = "Configurazione disponibile dal menu laterale. Video live non ancora collegato."
+            text = "Configurazione dal menu laterale. Tocca URMET 1 per la prova video su Wi-Fi."
             textSize = 11f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
@@ -162,7 +183,7 @@ class MainActivity : Activity() {
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione 0.9.3\\nPannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
+                .setMessage("Versione " + packageManager.getPackageInfo(packageName, 0).versionName + "\nProva video locale URMET 1. Gli altri canali non sono ancora collegati.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -268,6 +289,211 @@ class MainActivity : Activity() {
                 showDashboard()
             }
             .show()
+    }
+
+
+    // The first connection is deliberately local-only and read-only.
+    // RTSP port and path vary across recorder models/firmware; the presets are test candidates.
+    private fun privateIpv4(host: String): Boolean {
+        val parts = host.split(".")
+        if (parts.size != 4) return false
+        val numbers = parts.map { it.toIntOrNull() ?: return false }
+        if (numbers.any { it !in 0..255 }) return false
+        return numbers[0] == 10 ||
+            (numbers[0] == 172 && numbers[1] in 16..31) ||
+            (numbers[0] == 192 && numbers[1] == 168)
+    }
+
+    private fun onWifi(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
+    private fun showUrmetLiveSetup() {
+        if (!onWifi()) {
+            AlertDialog.Builder(this).setTitle("URMET 1")
+                .setMessage("Collega il telefono al Wi-Fi di casa e riprova.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val host = field("IP locale NVR", saved("urmet_1_host").ifBlank { saved("nvr_ip", "192.168.1.8") })
+        val port = field("Porta (554 o 80)", saved("urmet_test_port").ifBlank {
+            saved("urmet_1_port").ifBlank { saved("nvr_port", "554") }
+        }, InputType.TYPE_CLASS_NUMBER)
+        val user = field("Utente NVR", saved("urmet_1_user").ifBlank { saved("nvr_user") })
+        val password = field("Password del NVR (non salvata)", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            isSaveEnabled = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val path = field("Percorso RTSP", saved("urmet_test_path").ifBlank {
+            saved("urmet_1_stream").ifBlank { "/live/0/SUB" }
+        })
+        fields.addView(host)
+        fields.addView(port)
+        fields.addView(user)
+        fields.addView(password)
+        fields.addView(TextView(this).apply {
+            text = "Percorso del video (ipotesi da verificare)"
+            setPadding(0, dp(8), 0, 0)
+        })
+        val presets = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Mantieni percorso", "Prova A — /live/0/SUB", "Prova B — /ch01/1",
+                    "Prova C — /live/0/MAIN", "Prova D — /ch01/0"))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val options = listOf("", "/live/0/SUB", "/ch01/1", "/live/0/MAIN", "/ch01/0")
+                    if (position in 1..4) path.setText(options[position])
+                }
+            }
+        }
+        fields.addView(presets)
+        fields.addView(path)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Prova video URMET 1")
+            .setMessage("Solo su Wi-Fi di casa. Usa un utente autorizzato alla visione. La password resta in memoria solo durante la prova. Il registratore non verrà modificato.")
+            .setView(ScrollView(this).apply { addView(fields) })
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Avvia prova", null)
+            .create()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { password.text?.clear() }
+        dialog.show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val address = host.text.toString().trim()
+            val portNumber = port.text.toString().toIntOrNull()
+            val username = user.text.toString().trim()
+            val secret = password.text.toString()
+            val stream = path.text.toString().trim()
+            if (!privateIpv4(address)) { host.error = "Inserisci un IPv4 della rete privata"; return@setOnClickListener }
+            if (portNumber == null || portNumber !in 1..65535) { port.error = "Porta non valida"; return@setOnClickListener }
+            if (stream.isBlank() || !stream.startsWith("/") || stream.contains("://") ||
+                stream.contains('@') || stream.any { it.isWhitespace() }) {
+                path.error = "Inserisci solo il percorso, ad esempio /live/0/SUB"; return@setOnClickListener
+            }
+            if (username.isBlank() || secret.isEmpty()) {
+                if (username.isBlank()) user.error = "Inserisci il nome utente"
+                if (secret.isEmpty()) password.error = "Inserisci la password"
+                return@setOnClickListener
+            }
+            if (!onWifi()) {
+                Toast.makeText(this, "Collegati al Wi-Fi di casa", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            store("urmet_test_port", portNumber.toString())
+            store("urmet_test_path", stream)
+            store("urmet_1_host", address)
+            store("urmet_1_user", username)
+            val uri = Uri.parse("rtsp://" + address + ":" + portNumber + stream)
+            dialog.dismiss()
+            showUrmetLive(uri, username, secret)
+        }
+    }
+
+    private fun showUrmetLive(uri: Uri, username: String, password: String) {
+        liveDialog?.dismiss()
+        val dialog = Dialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(panel)
+        }
+        val status = TextView(this).apply {
+            text = "URMET 1 — Connessione in corso…"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(12))
+        }
+        val videoLayout = VLCVideoLayout(this)
+        box.addView(status)
+        box.addView(videoLayout, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(235)))
+        box.addView(Button(this).apply {
+            text = "Chiudi prova"
+            setOnClickListener { dialog.dismiss() }
+        })
+        dialog.setContentView(box)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val handler = Handler(Looper.getMainLooper())
+        var engine: LibVLC? = null
+        var player: MediaPlayer? = null
+        var active = true
+        var outputReady = false
+
+        fun releasePlayback() {
+            handler.removeCallbacksAndMessages(null)
+            val oldPlayer = player
+            val oldEngine = engine
+            player = null
+            engine = null
+            if (oldPlayer != null) {
+                runCatching { oldPlayer.setEventListener(null) }
+                runCatching { oldPlayer.stop() }
+                runCatching { oldPlayer.detachViews() }
+                runCatching { oldPlayer.release() }
+            }
+            if (oldEngine != null) runCatching { oldEngine.release() }
+        }
+        fun fail(message: String) {
+            if (!active) return
+            status.text = message
+            releasePlayback()
+        }
+        dialog.setOnDismissListener {
+            active = false
+            releasePlayback()
+            if (liveDialog === dialog) liveDialog = null
+        }
+        liveDialog = dialog
+        dialog.show()
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        try {
+            val vlc = LibVLC(this, arrayListOf("--rtsp-tcp", "--network-caching=900", "--quiet", "--no-audio"))
+            engine = vlc
+            val p = MediaPlayer(vlc)
+            player = p
+            p.attachViews(videoLayout, null, false, false)
+            p.setEventListener { event ->
+                val type = event.type
+                val count = if (type == MediaPlayer.Event.Vout) event.voutCount else 0
+                handler.post {
+                    if (!active || player !== p) return@post
+                    when (type) {
+                        MediaPlayer.Event.Playing -> if (!outputReady) status.text = "URMET 1 — Attendo immagini…"
+                        MediaPlayer.Event.Vout -> if (count > 0) {
+                            outputReady = true
+                            status.text = "URMET 1 — Video collegato"
+                        }
+                        MediaPlayer.Event.EncounteredError -> fail("Collegamento non riuscito. Verifica utente, password, porta e percorso.")
+                        MediaPlayer.Event.EndReached -> fail("Flusso interrotto. Chiudi e riprova.")
+                    }
+                }
+            }
+            val media = Media(vlc, uri)
+            try {
+                media.addOption(":rtsp-user=" + username)
+                media.addOption(":rtsp-pwd=" + password)
+                media.setHWDecoderEnabled(true, false)
+                p.media = media
+            } finally { media.release() }
+            p.play()
+            handler.postDelayed({
+                if (!outputReady && player === p) fail("Nessuna immagine ricevuta. Chiudi e prova un'altra porta o percorso.")
+            }, 18000L)
+        } catch (_: Exception) {
+            fail("Impossibile avviare il lettore video.")
+        } catch (_: LinkageError) {
+            fail("Lettore video non compatibile con questo telefono.")
+        }
     }
 
     private fun showCameraSettings(key: String, title: String, subtitle: String, isNoorio: Boolean) {

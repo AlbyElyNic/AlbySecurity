@@ -11,8 +11,8 @@ android {
         applicationId = "it.alby.security"
         minSdk = 23
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.9.4"
+        versionCode = 14
+        versionName = "0.9.5"
     }
 
     signingConfigs {
@@ -38,4 +38,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    implementation("org.videolan.android:libvlc-all:3.7.0")
 }
