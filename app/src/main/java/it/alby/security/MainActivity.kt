@@ -429,7 +429,7 @@ class MainActivity : Activity() {
         val report = TextView(this).apply {
             text = "Controllo in corso…\nAttendi qualche secondo."
             setPadding(dp(20), dp(12), dp(20), dp(12))
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         val d = AlertDialog.Builder(this).setTitle("Diagnosi URMET 1")
             .setView(ScrollView(this).apply { addView(report) })
