@@ -1,13 +1,16 @@
 package it.alby.security
 
 import android.app.Activity
-import android.app.AlertDialog\nimport android.app.Dialog
+import android.app.AlertDialog
+import android.app.Dialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.text.InputType
 import android.view.Gravity
-import android.view.View\nimport android.view.WindowManager
+import android.view.View
+import android.view.WindowManager
 import android.widget.*
 
 class MainActivity : Activity() {
@@ -66,7 +69,8 @@ class MainActivity : Activity() {
         })
 
         val status = TextView(this).apply {
-            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}\nParametri salvati sul dispositivo"
+            text = "URMET  •  ${saved("nvr_ip", "192.168.1.8")}:${saved("nvr_port", "554")}
+Parametri salvati sul dispositivo"
             textSize = 13f
             setTextColor(accent)
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -174,15 +178,14 @@ class MainActivity : Activity() {
         menuItem("ⓘ  Informazioni") {
             AlertDialog.Builder(this)
                 .setTitle("ALBY SECURITY")
-                .setMessage("Versione 0.4.0
-Pannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
+                .setMessage("Versione 0.4.0\\nPannello di gestione delle telecamere. La visualizzazione video live sarà attivata dopo la verifica dei collegamenti.")
                 .setPositiveButton("OK", null)
                 .show()
         }
 
         dialog.setContentView(menu)
         dialog.window?.apply {
-            setBackgroundDrawableResource(android.R.color.transparent)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(dp(285), WindowManager.LayoutParams.MATCH_PARENT)
             setGravity(Gravity.START)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
