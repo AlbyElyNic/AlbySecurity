@@ -72,14 +72,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, 0, 0)
         })
         root.addView(header)
-        root.addView(TextView(this).apply {
-            text = "Il tuo sistema di videosorveglianza"
-            textSize = 14f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(4), 0, dp(18))
-        })
-
-        root.addView(sectionTitle("TELECAMERE URMET"))
+        root.addView(sectionTitle("TELECAMERE URMET", accent))
         val grid = GridLayout(this).apply { columnCount = 2 }
         for (i in 1..4) {
             val tile = cameraTile("URMET $i", "Canale $i")
@@ -207,11 +200,11 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun sectionTitle(value: String) = TextView(this).apply {
+    private fun sectionTitle(value: String, color: Int = Color.WHITE) = TextView(this).apply {
         text = value
         textSize = 13f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(Color.WHITE)
+        setTextColor(color)
         setPadding(dp(2), dp(18), 0, dp(6))
     }
 
